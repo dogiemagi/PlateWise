@@ -1,0 +1,45 @@
+name: Database backup
+# Daily encrypted logical backup of the Neon database (independent of Neon's own point-in-time restore).
+# Setup (repository Settings > Secrets and variables > Actions):
+#   NEON_DIRECT_URL     Neon connection string for the DIRECT (non-pooled) endpoint: pg_dump needs it
+#   BACKUP_PASSPHRASE   long random passphrase; WITHOUT it the backups cannot be decrypted. Store a copy in your password manager.
+# Keep the repository PRIVATE: artifacts contain (encrypted) user data.
+on:
+  # The daily schedule is OFF on purpose: backup files are uploaded as workflow artifacts, and artifacts of a PUBLIC
+  # repository are downloadable by any signed-in GitHub user (they are encrypted, but still: do not publish them).
+  # Make the repository private, add the two secrets above, then uncomment the schedule.
+  # schedule:
+  #   - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install PostgreSQL 17 client (must be >= the server's major version)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+      - name: Dump and encrypt
+        env:
+          NEON_DIRECT_URL: ${{ secrets.NEON_DIRECT_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          test -n "$NEON_DIRECT_URL" && test -n "$BACKUP_PASSPHRASE"
+          /usr/lib/postgresql/17/bin/pg_dump --format=custom --no-owner --no-privileges "$NEON_DIRECT_URL" \
+            | gpg --batch --yes --pinentry-mode loopback --symmetric --cipher-algo AES256 --passphrase "$BACKUP_PASSPHRASE" \
+            > "platewise-$(date -u +%Y%m%d).dump.gpg"
+          ls -l platewise-*.dump.gpg
+          test "$(stat -c%s platewise-*.dump.gpg)" -gt 1000   # an empty/failed dump must fail the job
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platewise-db-backup
+          path: platewise-*.dump.gpg
+          retention-days: 30
+          if-no-files-found: error

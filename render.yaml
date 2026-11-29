@@ -1,0 +1,71 @@
+# Render Blueprint: New + > Blueprint, point at this repo.
+# The database lives on Neon, so no Render database is defined here.
+services:
+  # ---- FastAPI backend ----
+  - type: web
+    name: platewise-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # Migrations run automatically at start-up (AUTO_MIGRATE). Our own request logger replaces uvicorn's access log.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log
+    healthCheckPath: /health          # liveness only; /health/ready also checks the database (use it in an uptime monitor)
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: ENV
+        value: production              # turns on fail-fast checks, HSTS, JSON logs, hides /docs
+      - key: DATABASE_URL              # Neon connection string (keep ?sslmode=require). Prefer the pooled (-pooler) host.
+        sync: false
+      - key: JWT_SECRET                # random, generated once by Render (>= 32 chars is enforced at start-up)
+        generateValue: true
+      - key: CORS_ORIGINS              # your frontend URL, https, no trailing slash, e.g. https://platewise-web.onrender.com
+        sync: false
+      - key: ANTHROPIC_API_KEY         # optional: enables the AI coach and photo logging
+        sync: false
+      - key: USDA_API_KEY              # optional: free key from fdc.nal.usda.gov (default DEMO_KEY is shared and rate limited)
+        sync: false
+      - key: AI_DAILY_LIMIT            # max AI requests per user per day (protects your bill)
+        value: "20"
+      - key: SENTRY_DSN                # optional: error tracking (sentry.io free tier)
+        sync: false
+
+  # ---- React frontend (static site built by Node) ----
+  - type: web
+    name: platewise-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0                 # Vite 8 needs Node >= 20.19 or >= 22.12
+      - key: VITE_API_URL              # your API URL, e.g. https://platewise-api.onrender.com
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://*.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(self), microphone=(), geolocation=()
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=63072000; includeSubDomains
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
