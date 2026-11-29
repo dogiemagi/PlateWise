@@ -107,7 +107,7 @@ def chat_fallback(question: str, ev: dict | None, nxt: list, totals: dict, g: di
                                            light=bool(re.search(r"light|low.?cal|lighter|less", q)), high_protein="protein" in q,
                                            offset=2 if AGAIN_RE.search(question.lower()) else 0)
         head_txt = ("You haven't logged anything yet, so I used your full-day budget. " if not ev else
-                    (f"Your day is low on {' and '.join(x['label'].lower() for x in nxt[:2])}. " if nxt else ""))
+                    (f"Your day is low on {' and '.join(x['label'].lower().replace('vitamin c', 'vitamin C') for x in nxt[:2])}. " if nxt else ""))
         named = bool(re.search(r"indian|desi|western|continental|global|international|pasta|sandwich|italian|american", q))
         return head_txt + mealplan.describe(meal, cuisine, dv, options, target, explicit=named)
     if not ev:

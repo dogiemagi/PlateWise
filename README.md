@@ -11,6 +11,14 @@ Healthy-diet tracker: log food (search, online databases, barcode, photo), see c
 | AI | Claude (Anthropic API): coach and meal-photo logging. Optional |
 | Hosting | Render (backend web service + static frontend) |
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Welcome page with Try the demo](docs/linkedin/1-welcome-and-demo.png) | ![Today dashboard](docs/linkedin/2-today-dashboard.png) |
+| ![Health score and verdict](docs/linkedin/3-health-score-and-verdict.png) | ![Describe your meal](docs/linkedin/5-describe-your-meal.png) |
+| ![Coach chat: Indian dinner ideas](docs/linkedin/4-coach-indian-dinner.png) | <img src="docs/linkedin/6-phone-dark-theme.png" alt="Phone, dark theme" width="220"> |
+
 ## Features
 - **Themes:** 5 colour themes (Fresh, Ocean, Indigo, Berry, Sunset) × light / dark / auto, in Profile > Appearance or the header toggle.
 - **Describe or speak your meal:** "2 idli, sambar and a cup of chai" → foods + portions. Free offline matcher; AI only for leftovers.

@@ -215,6 +215,22 @@ def test_next_meal_follows_the_clock_and_what_is_logged(client):
                                                            "messages": [{"role": "user", "content": "hi"}]}).status_code == 422
 
 
+def test_chat_keeps_vitamin_c_capitalised():
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace as NS
+
+    from app import progress, scoring
+    from app.seed_extra import rows
+    seed = json.loads((Path(__file__).parent.parent / "app" / "foods_seed.json").read_text(encoding="utf-8"))
+    foods = [NS(**f, id=i, owner_id=None) for i, f in enumerate(seed + rows())]
+    g = scoring.targets(NS(age=30, sex="f", wt=65, ht=165, act=1.375, goal="maintain", condition="none"))
+    totals = {k: 0.0 for k in scoring.KEYS}
+    totals.update(meal={"breakfast": 0, "lunch": 0, "dinner": 0, "snack": 0}, grp={}, procK={"1": 0, "2": 0, "3": 0}, n=1)
+    reply = progress.chat_fallback("indian dinner", {"total": 50, "checks": []}, [{"label": "Vitamin C"}, {"label": "Calcium"}], totals, g, foods, "any")
+    assert "low on vitamin C and calcium" in reply and "vitamin c " not in reply
+
+
 def test_chat_meal_ideas_work_before_anything_is_logged(client):
     h = new_user(client, "meal2@x.co")
     r = client.post("/api/coach/chat", headers=h, json={"day": "2020-01-01", "messages": [{"role": "user", "content": "dinner ideas indian"}]}).json()
