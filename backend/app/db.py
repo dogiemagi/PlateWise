@@ -21,9 +21,15 @@ def database_url() -> str:
         url = url.replace("postgresql://", "postgresql+psycopg://", 1)
     if url.startswith("sqlite") and settings.IS_PROD:
         raise RuntimeError("SQLite is not allowed in production (data would be lost on redeploy)")
-    if url.startswith("postgresql") and "sslmode" not in url:
-        url += ("&" if "?" in url else "?") + "sslmode=require"  # never talk to the database unencrypted
+    if url.startswith("postgresql") and "sslmode" not in url and not _is_local(url):
+        url += ("&" if "?" in url else "?") + "sslmode=require"  # never talk to a REMOTE database unencrypted
     return url
+
+
+def _is_local(url: str) -> bool:
+    """localhost/127.0.0.1 Postgres (a dev machine or the CI service container) normally has no TLS."""
+    host = url.split("@", 1)[-1].split("/", 1)[0].split(":", 1)[0].strip("[]")
+    return host in ("localhost", "127.0.0.1", "::1")
 
 
 URL = database_url()

@@ -249,9 +249,9 @@ def save_food(db: Session, user: User, data: dict) -> Food:
     for k, hi in LIMITS.items():
         if k in row:
             row[k] = min(max(float(row[k] or 0), 0.0), float(hi))
-    for k in ("name", "brand", "serving"):
+    for k, width in (("name", 120), ("brand", 120), ("serving", 80)):  # match the column widths: Postgres rejects longer text
         if row.get(k):
-            row[k] = str(row[k])[:120]
+            row[k] = str(row[k])[:width]
     f = Food(owner_id=user.id, **row)
     db.add(f)
     db.commit()

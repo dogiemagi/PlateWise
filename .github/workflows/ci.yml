@@ -32,7 +32,15 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q
+      - name: Tests (on Postgres)
+        run: |
+          set -o pipefail
+          python -m pytest -q --tb=short 2>&1 | tee pytest.log
+      - name: Show the failure as an annotation (readable without opening the log)
+        if: failure()
+        run: |
+          msg=$(grep -E "^(FAILED|ERROR|E  )" pytest.log | head -n 25 | cut -c1-300 | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=pytest failed::${msg:-see log}"
       - name: Known-vulnerability scan (runtime dependencies)
         run: pip install pip-audit && pip-audit -r requirements.txt
 

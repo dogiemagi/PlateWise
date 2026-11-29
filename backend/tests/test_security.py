@@ -35,6 +35,13 @@ def test_production_database_rules(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgres://u:p@ep-x-pooler.neon.tech/db")
     url = db.database_url()
     assert url.startswith("postgresql+psycopg://") and "sslmode=require" in url
+    # a local Postgres (dev machine / CI container) has no TLS, so it must not be forced onto SSL
+    monkeypatch.setenv("DATABASE_URL", "postgresql://postgres:test@localhost:5432/platewise")
+    assert "sslmode" not in db.database_url()
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db.example.com:5432/x")
+    assert "sslmode=require" in db.database_url()
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db.example.com/x?sslmode=disable")
+    assert db.database_url().count("sslmode") == 1  # an explicit choice is respected
 
 
 def test_security_headers_and_request_id(client):
@@ -148,6 +155,14 @@ def test_untrusted_external_food_values_are_clamped(client, auth, monkeypatch):
     monkeypatch.setattr(external, "fetch_one", bad_fetch)
     f = client.post("/api/foods/import", headers=auth, json={"source": "off", "ref": "123456789"}).json()
     assert f["kcal"] == 5000 and f["p"] == 0 and f["na"] == 20000 and len(f["name"]) <= 120
+
+    async def long_serving(source, ref):
+        return {"name": "Long serving", "serving": "x" * 200, "brand": "b" * 300, "source": source, "ref": f"{source}:{ref}", "grp": "other", "proc": 2,
+                "kcal": 10, "p": 0, "c": 0, "f": 0, "fib": 0, "sug": 0, "sat": 0, "na": 0, "k": 0, "ca": 0, "fe": 0, "vc": 0}
+
+    monkeypatch.setattr(external, "fetch_one", long_serving)
+    g = client.post("/api/foods/import", headers=auth, json={"source": "off", "ref": "987654321"}).json()
+    assert len(g["serving"]) <= 80 and len(g["brand"]) <= 120  # fits the DB columns (Postgres enforces widths, SQLite does not)
 
 
 def test_migrations_match_the_models():
