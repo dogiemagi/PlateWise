@@ -22,14 +22,13 @@ services:
         generateValue: true
       - key: CORS_ORIGINS              # your frontend URL, https, no trailing slash, e.g. https://platewise-web.onrender.com
         sync: false
-      - key: ANTHROPIC_API_KEY         # optional: enables the AI coach and photo logging
-        sync: false
-      - key: USDA_API_KEY              # optional: free key from fdc.nal.usda.gov (default DEMO_KEY is shared and rate limited)
-        sync: false
       - key: AI_DAILY_LIMIT            # max AI requests per user per day (protects your bill)
         value: "20"
-      - key: SENTRY_DSN                # optional: error tracking (sentry.io free tier)
-        sync: false
+      # Optional extras are NOT listed here so the Blueprint doesn't ask for them. Add them later in
+      # Render > platewise-api > Environment:
+      #   ANTHROPIC_API_KEY  enables the AI coach and photo logging
+      #   USDA_API_KEY       free key from fdc.nal.usda.gov (the default DEMO_KEY is shared and rate limited)
+      #   SENTRY_DSN         error tracking (sentry.io free tier)
 
   # ---- React frontend (static site built by Node) ----
   - type: web
