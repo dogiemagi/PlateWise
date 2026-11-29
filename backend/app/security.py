@@ -33,9 +33,9 @@ def verify_password(pw: str, hashed: str | None) -> bool:
     return ok and hashed is not None
 
 
-def make_token(user_id: int) -> str:
+def make_token(user_id: int, days: float = TOKEN_DAYS) -> str:
     now = datetime.now(timezone.utc)
-    return jwt.encode({"sub": str(user_id), "iat": now, "exp": now + timedelta(days=TOKEN_DAYS)}, SECRET, algorithm=ALGO)
+    return jwt.encode({"sub": str(user_id), "iat": now, "exp": now + timedelta(days=days)}, SECRET, algorithm=ALGO)
 
 
 def current_user(cred: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)) -> User:

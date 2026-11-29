@@ -221,6 +221,74 @@ def test_chat_meal_ideas_work_before_anything_is_logged(client):
     assert "haven't logged anything yet" in r["reply"] and "dinner ideas" in r["reply"]
 
 
+def test_demo_account_is_private_temporary_and_has_no_ai(client, monkeypatch):
+    from app import ai
+    r = client.post("/api/auth/demo")
+    assert r.status_code == 201 and r.json()["hours"] == 24
+    h = {"Authorization": "Bearer " + r.json()["token"]}
+    me = client.get("/api/me", headers=h).json()
+    assert me["demo"] is True and me["email"].endswith("@demo.platewise.local") and me["ai"] is False
+    tr = client.get("/api/trends", headers=h, params={"end": TODAY.isoformat()}).json()
+    assert tr["summary"]["logged"] == 7                                   # pre-filled with a week of sample data
+    other = client.post("/api/auth/demo").json()["token"]                 # every demo is its own private account
+    assert client.get("/api/trends", headers={"Authorization": "Bearer " + other}, params={"end": TODAY.isoformat()}).json()["summary"]["logged"] == 7
+    assert client.post("/api/entries", headers=h, json={"day": TODAY.isoformat(), "meal": "snack", "food_id": 1, "qty": 1}).status_code == 201
+    assert client.get("/api/day", headers={"Authorization": "Bearer " + other}, params={"day": TODAY.isoformat()}).json()["entries"][-1]["food"]["id"] != 0
+
+    # AI can never be used from a demo, even when the server has a key (the visitor is anonymous)
+    monkeypatch.setattr(ai, "configured", lambda: True)
+    monkeypatch.setattr(ai, "coach", lambda ctx: pytest.fail("AI must not run for demo accounts"))
+    monkeypatch.setattr(ai, "chat", lambda ctx, hist: pytest.fail("AI must not run for demo accounts"))
+    c = client.post("/api/coach", headers=h, json={"day": TODAY.isoformat()}).json()
+    assert c["ai"] is False and "demo" in c["note"].lower()
+    ch = client.post("/api/coach/chat", headers=h, json={"day": TODAY.isoformat(), "messages": [{"role": "user", "content": "dinner ideas"}]}).json()
+    assert ch["ai"] is False and "ideas" in ch["reply"]
+    ph = client.post("/api/photo", headers=h, json={"media_type": "image/png", "image_b64": "iVBORw0KGgo" + "A" * 200})
+    assert ph.status_code in (422, 503)
+
+
+def test_demo_cannot_be_logged_into_and_email_domain_is_reserved(client):
+    email = client.get("/api/me", headers={"Authorization": "Bearer " + client.post("/api/auth/demo").json()["token"]}).json()["email"]
+    for pw in ("password123", "demo1234", "12345678"):
+        assert client.post("/api/auth/login", json={"email": email, "password": pw}).status_code == 401
+    assert client.post("/api/auth/register", json={"email": "x@demo.platewise.local", "password": "password123"}).status_code == 422
+
+
+def test_demo_is_rate_limited_capped_and_purged(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import func, select
+
+    from app import main, ratelimit, settings
+    from app.db import SessionLocal
+    from app.models import Entry, User
+
+    codes = [client.post("/api/auth/demo").status_code for _ in range(6)]
+    assert codes[:5] == [201] * 5 and codes[5] == 429                     # per-IP limit
+
+    ratelimit.reset()
+    with SessionLocal() as db:   # age every existing demo account past the retention window
+        old = list(db.scalars(select(User).where(User.is_demo.is_(True))))
+        assert old
+        for u in old:
+            u.created_at = datetime.now(timezone.utc) - timedelta(hours=settings.DEMO_HOURS + 1)
+        db.commit()
+        old_emails = [u.email for u in old]
+    fresh = client.post("/api/auth/demo")
+    assert fresh.status_code == 201
+    with SessionLocal() as db:   # (compare by email: SQLite re-uses the ids of deleted rows)
+        assert db.scalar(select(User.id).where(User.email.in_(old_emails))) is None                       # old demos purged...
+        assert db.scalar(select(func.count()).select_from(User).where(User.is_demo.is_(True))) == 1       # ...only the fresh one is left
+        orphans = db.scalar(select(func.count()).select_from(Entry).where(Entry.user_id.not_in(select(User.id))))
+        assert orphans == 0                                                                                # ...and none of their data
+        assert db.scalar(select(User.id).where(User.is_demo.is_(False))) is not None                      # real users untouched
+
+    ratelimit.reset()
+    monkeypatch.setattr(settings, "DEMO_MAX_ACTIVE", 1)                    # cap on live demos
+    assert client.post("/api/auth/demo").status_code == 503
+    assert main.purge_demo_users  # exported helper exists
+
+
 def test_export_and_delete_cover_new_data(client):
     h = new_user(client, "all@x.co")
     client.put("/api/weight", headers=h, json={"day": TODAY.isoformat(), "kg": 66})

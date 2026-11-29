@@ -32,3 +32,6 @@ GLOBAL_RATE_PER_MIN = int(os.getenv("GLOBAL_RATE_PER_MIN", "300"))  # per client
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 SENTRY_DSN = os.getenv("SENTRY_DSN", "")
 AUTO_MIGRATE = os.getenv("AUTO_MIGRATE", "1") != "0"
+DEMO_HOURS = int(os.getenv("DEMO_HOURS", "24"))            # how long a demo account lives
+DEMO_MAX_ACTIVE = int(os.getenv("DEMO_MAX_ACTIVE", "300"))  # cap on live demo accounts (protects the database)
+DEMO_EMAIL_DOMAIN = "demo.platewise.local"                  # reserved: real sign-ups may not use it

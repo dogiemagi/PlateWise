@@ -50,6 +50,15 @@ export default function App() {
 
   return (
     <>
+      {me?.demo && (
+        <div className="demobar" role="status">
+          <div className="in">
+            <span><b>You're in the demo.</b> It has sample data and is deleted after 24 hours. AI features are off.</span>
+            <span className="sp" />
+            <button className="btn" onClick={logout}>Create a free account</button>
+          </div>
+        </div>
+      )}
       <header className="top">
         <div className="bar">
           <Logo />

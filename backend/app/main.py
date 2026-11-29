@@ -1,5 +1,6 @@
 import base64
 import json
+import secrets
 import logging
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -57,8 +58,11 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.CORS_ORIGINS, allow_me
                    allow_headers=["Authorization", "Content-Type"], expose_headers=["X-Request-ID", "Retry-After"], max_age=600)
 
 
-def charge_ai(db: Session, user_id: int) -> None:
-    """Atomically count one AI request for today; raises AIUnavailable at the daily cap."""
+def charge_ai(db: Session, user: User) -> None:
+    """Atomically count one AI request for today; raises AIUnavailable at the daily cap (and always for demo accounts)."""
+    if user.is_demo:  # anonymous visitors must not be able to spend the AI budget
+        raise ai.AIUnavailable("AI features are turned off in the demo. Create a free account to use them.")
+    user_id = user.id
     today = datetime.now(timezone.utc).date()
     for _ in range(2):
         res = db.execute(update(AiUsage).where(AiUsage.user_id == user_id, AiUsage.day == today, AiUsage.n < ai.DAILY_LIMIT)
@@ -298,6 +302,8 @@ def client_error(body: ClientError, request: Request):
 @app.post("/api/auth/register", status_code=201)
 def register(c: Credentials, request: Request, db: Session = Depends(get_db)):
     ratelimit.hit(f"register:{ratelimit.client_ip(request)}", 5, 3600, "Too many sign-ups from this network. Try again later.")
+    if c.email.lower().endswith("@" + settings.DEMO_EMAIL_DOMAIN):
+        raise HTTPException(422, "That email domain is reserved. Please use your own email.")
     user = User(email=c.email.lower(), password_hash=hash_password(c.password), profile=Profile())
     db.add(user)
     try:
@@ -323,7 +329,42 @@ def login(c: Credentials, request: Request, db: Session = Depends(get_db)):
 @app.get("/api/me")
 def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
     p = get_profile(db, user)
-    return {"email": user.email, "profile": profile_out(p), "targets": scoring.targets(p), "ai": ai.configured()}
+    return {"email": user.email, "profile": profile_out(p), "targets": scoring.targets(p), "ai": ai.configured() and not user.is_demo,
+            "demo": user.is_demo}
+
+
+def purge_demo_users(db: Session) -> int:
+    """Deletes demo accounts older than DEMO_HOURS together with everything they own. Called whenever a new demo starts."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=settings.DEMO_HOURS)
+    ids = list(db.scalars(select(User.id).where(User.is_demo.is_(True), User.created_at < cutoff)))
+    if not ids:
+        return 0
+    for model in (Entry, Favorite, MealTemplate, Water, AiUsage, WeightLog, ExerciseLog):
+        db.execute(delete(model).where(model.user_id.in_(ids)))
+    db.execute(delete(Food).where(Food.owner_id.in_(ids)))
+    db.execute(delete(Profile).where(Profile.user_id.in_(ids)))
+    db.execute(delete(User).where(User.id.in_(ids)))
+    db.commit()
+    log.info("purged demo accounts", extra={"detail": str(len(ids))})
+    return len(ids)
+
+
+@app.post("/api/auth/demo", status_code=201)
+def start_demo(request: Request, db: Session = Depends(get_db)):
+    """'Try the demo': a private, temporary account pre-filled with a week of sample data. No sign-up needed.
+    Abuse controls: per-IP rate limit, cap on live demos, AI disabled, short-lived token, auto-purge after DEMO_HOURS."""
+    ratelimit.hit(f"demo:{ratelimit.client_ip(request)}", 5, 3600, "Too many demo sessions from this network. Please try again later or sign up.")
+    purge_demo_users(db)
+    live = db.scalar(select(func.count()).select_from(User).where(User.is_demo.is_(True))) or 0
+    if live >= settings.DEMO_MAX_ACTIVE:
+        raise HTTPException(503, "The demo is busy right now. Please try again in a little while, or create a free account.")
+    # An unguessable password nobody knows: the only way into a demo account is the token we hand out here.
+    user = User(email=f"demo-{secrets.token_hex(6)}@{settings.DEMO_EMAIL_DOMAIN}", password_hash=hash_password(secrets.token_urlsafe(32)),
+                profile=Profile(age=28, sex="f", wt=62, ht=162, act=1.375, goal="maintain"), is_demo=True)
+    db.add(user)
+    db.commit()
+    seed_sample_week(db, user, date.today())
+    return {"token": make_token(user.id, days=settings.DEMO_HOURS / 24), "hours": settings.DEMO_HOURS}
 
 
 @app.put("/api/profile")
@@ -617,7 +658,7 @@ def log_text(body: TextLogIn, user: User = Depends(current_user), db: Session = 
     ai_items, note = [], None
     if unmatched and ai.configured():
         try:
-            charge_ai(db, user.id)
+            charge_ai(db, user)
             res = ai.parse_meal_text(", ".join(unmatched))
             for raw in (res.get("items") or [])[:8]:
                 try:
@@ -657,7 +698,7 @@ def coach_chat(body: ChatIn, user: User = Depends(current_user), db: Session = D
     fallback_note = None
     if ai.configured():
         try:
-            charge_ai(db, user.id)
+            charge_ai(db, user)
             ctx = {"local_hour": body.hour, "profile": {k: v for k, v in profile_out(p).items() if k != "goal_wt"}, "targets": {k: g[k] for k in ("kcal", "p", "c", "f", "fib", "sug", "sat", "na", "water")},
                    "eaten": [{"meal": e.meal, "food": e.food.name, "qty": e.qty} for e in entries], "totals": {k: round(t[k], 1) for k in KEYS},
                    "engine_score": ev["total"] if ev else None, "engine_verdict": [{"status": c["s"], "title": c["title"], "detail": c["msg"]} for c in ev["checks"]] if ev else []}
@@ -720,7 +761,7 @@ def photo(body: PhotoIn, user: User = Depends(current_user), db: Session = Depen
     try:
         if not ai.configured():
             raise ai.AIUnavailable("AI features are not configured on this server (missing ANTHROPIC_API_KEY).")
-        charge_ai(db, user.id)
+        charge_ai(db, user)
         res = ai.analyze_photo(body.media_type, body.image_b64)
     except ai.AIUnavailable as e:
         raise HTTPException(503, str(e))
@@ -786,7 +827,7 @@ def coach(body: CoachIn, user: User = Depends(current_user), db: Session = Depen
             "previous_days_scores": week,
         }
         try:
-            charge_ai(db, user.id)
+            charge_ai(db, user)
             res = ai.coach(ctx)
             return {"ai": True, "score": ev["total"], **{k: res.get(k, base[k]) for k in ("summary", "wins", "fixes", "tomorrow", "tip")}}
         except ai.AIUnavailable as e:
@@ -830,7 +871,12 @@ def trends(end: date, user: User = Depends(current_user), db: Session = Depends(
 
 @app.post("/api/demo")
 def demo(body: DemoIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    end = body.end or date.today()
+    seed_sample_week(db, user, body.end or date.today())
+    return {"ok": True}
+
+
+def seed_sample_week(db: Session, user: User, end: date) -> None:
+    """Seven days of realistic sample meals, water and activity (used by 'Load sample week' and the demo account)."""
     foods = visible_foods(db, user)
 
     def fid(prefix: str) -> int:
@@ -848,7 +894,6 @@ def demo(body: DemoIn, user: User = Depends(current_user), db: Session = Depends
             db.add(Entry(user_id=user.id, food_id=fid(name), day=d, meal=meal, qty=qty))
         db.merge(Water(user_id=user.id, day=d, ml=[800, 1500, 2200, 1600, 2000, 2400, 1700][i]))
     db.commit()
-    return {"ok": True}
 
 
 @app.delete("/api/data", status_code=204)

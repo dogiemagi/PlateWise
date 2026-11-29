@@ -80,8 +80,10 @@ export default function Profile({ me, setMe, date, bump, toast, logout, look, se
         <section className="card wide">
           <h2>Your data</h2>
           <div className="row"><button className="btn" onClick={demo}>Load 7 days sample data</button><button className="btn" onClick={wipe}>Delete all my food data</button><button className="btn" onClick={exportData}><Download size={15} aria-hidden="true" /> Download my data</button><button className="btn" onClick={logout}>Log out</button></div>
-          <h3>Danger zone</h3>
-          <button className="btn" style={{ color: "var(--bad)", borderColor: "var(--bad)" }} onClick={deleteAccount}><Trash2 size={15} aria-hidden="true" /> Delete my account</button>
+          {me.demo ? <p className="small mute">This is a demo account. It will be deleted automatically after 24 hours.</p> : (<>
+            <h3>Danger zone</h3>
+            <button className="btn" style={{ color: "var(--bad)", borderColor: "var(--bad)" }} onClick={deleteAccount}><Trash2 size={15} aria-hidden="true" /> Delete my account</button>
+          </>)}
         </section>
       </div>
     </>
